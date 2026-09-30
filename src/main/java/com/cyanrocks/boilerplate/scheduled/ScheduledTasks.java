@@ -1,6 +1,7 @@
 package com.cyanrocks.boilerplate.scheduled;
 
 import cn.hutool.core.collection.CollectionUtil;
+import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
@@ -11,6 +12,7 @@ import com.cyanrocks.boilerplate.dao.entity.UserOa;
 import com.cyanrocks.boilerplate.dao.mapper.AttendanceUserMapper;
 import com.cyanrocks.boilerplate.dao.mapper.UserInfoMapper;
 import com.cyanrocks.boilerplate.dao.mapper.UserMapper;
+import com.cyanrocks.boilerplate.dao.mapper.UserOaMapper;
 import com.cyanrocks.boilerplate.utils.DingUtils;
 import com.cyanrocks.boilerplate.utils.OaUtils;
 import com.cyanrocks.boilerplate.vo.dto.DingDepartmentDTO;
@@ -31,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * @Author wjq
@@ -73,11 +76,14 @@ public class ScheduledTasks {
     @Autowired
     private com.cyanrocks.boilerplate.service.AttendanceLeaveService attendanceLeaveService;
     @Autowired
+    private com.cyanrocks.boilerplate.service.AttendanceTeamBuildingExpenseService attendanceTeamBuildingExpenseService;
+    @Autowired
     private DingUtils dingUtils;
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
     @Autowired
     private OaUtils oaUtils;
+    private UserOaMapper userOaMapper;
 
     /**
      * 同步考勤组参与人员userId（每天早上9点30）
@@ -199,6 +205,68 @@ public class ScheduledTasks {
     }
 
     /**
+     * 补全用户部门ID（每天早上9点35）
+     * 目标用户条件：在职(oa_delete=0) 且 data_source=3 且 dept_id为空 且 ding_id不为空，
+     * 调钉钉「查询用户详情」取 dept_id_list[0] 回填 user.dept_id（钉钉员工部门ID获取20260929.md）
+     * 幂等：dept_id为空才处理，回填成功后不再查询
+     */
+    @Scheduled(cron = "0 35 9 * * ?", zone = "Asia/Shanghai")
+    public void syncUserDeptIds() {
+        LOG.info("用户部门ID补全开始: {}", new java.util.Date());
+        try {
+            List<User> pendingUsers = userMapper.selectList(
+                    Wrappers.<User>lambdaQuery()
+                            .eq(User::getOaDelete, false)
+                            .eq(User::getDataSource, 3L)
+                            .isNull(User::getDeptId)
+                            .isNotNull(User::getDingId));
+            if (CollectionUtil.isEmpty(pendingUsers)) {
+                LOG.info("用户部门ID补全: 无待处理数据");
+                return;
+            }
+            int success = 0, notFound = 0, fail = 0;
+            for (User user : pendingUsers) {
+                try {
+                    // 调钉钉「查询用户详情」接口，取dept_id_list[0]作为部门ID
+                    JSONObject userInfo = dingUtils.getUserinfoByUserid(user.getDingId());
+                    if (null == userInfo) {
+                        // 用户不存在（已离职或被删除），不回填，等离职检查任务处理
+                        notFound++;
+                        LOG.warn("用户部门ID补全跳过(钉钉用户不存在): userId={}, dingId={}", user.getId(), user.getDingId());
+                        continue;
+                    }
+                    JSONArray deptIdList = userInfo.getJSONArray("dept_id_list");
+                    if (null != deptIdList && !deptIdList.isEmpty()) {
+                        Object first = deptIdList.get(0);
+                        String deptId = null == first ? null : String.valueOf(first instanceof JSONObject
+                                ? ((JSONObject) first).get("dept_id") : first);
+                        if (StringUtils.isNotBlank(deptId)) {
+                            // 只更新dept_id列（不用updateById全字段更新，避免密码等字段参与SQL日志替换/覆盖风险）
+                            userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                                    .eq(User::getId, user.getId())
+                                    .set(User::getDeptId, deptId));
+                            success++;
+                        } else {
+                            fail++;
+                            LOG.warn("用户部门ID补全失败(dept_id_list[0]为空): userId={}, dingId={}", user.getId(), user.getDingId());
+                        }
+                    } else {
+                        fail++;
+                        LOG.warn("用户部门ID补全失败(dept_id_list为空): userId={}, dingId={}", user.getId(), user.getDingId());
+                    }
+                } catch (Exception e) {
+                    fail++;
+                    LOG.error("用户部门ID补全异常: userId={}, dingId={}, 原因: {}", user.getId(), user.getDingId(), e.getMessage());
+                }
+            }
+            LOG.info("用户部门ID补全结束: 待处理={}, 成功={}, 钉钉用户不存在={}, 失败={}",
+                    pendingUsers.size(), success, notFound, fail);
+        } catch (Exception e) {
+            LOG.error("用户部门ID补全任务异常: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
      * 同步近7天的加班审批（每天早上9点50）
      * 按审批发起时间拉取已完成的加班申请，滚动7天窗口
      * （加班审批可能在加班日期之后几天才审批完成，只同步昨天会漏数据）
@@ -214,6 +282,25 @@ public class ScheduledTasks {
             LOG.info("加班审批同步结束: {} ~ {}, 处理记录数={}", startDate, endDate, count);
         } catch (Exception e) {
             LOG.error("加班审批同步失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 同步近7天的团建费审批（每天早上10点05）
+     * 按审批发起时间拉取已完成的团建费申请，滚动7天窗口
+     * 幂等：按 审批实例ID+钉钉userId+归属月份 upsert，重复执行安全
+     * 「参加人员信息」value字符串解析（含语义月份理解）由 AttendanceTeamBuildingExpenseService.parseTableValue 实现
+     */
+    @Scheduled(cron = "0 5 10 * * ?", zone = "Asia/Shanghai")
+    public void syncTeamBuildingExpenses() {
+        LOG.info("团建费审批同步开始: {}", new java.util.Date());
+        try {
+            LocalDate endDate = LocalDate.now().minusDays(1);
+            LocalDate startDate = endDate.minusDays(6);
+            int count = attendanceTeamBuildingExpenseService.syncAttendanceTeamBuildingExpenses(startDate, endDate);
+            LOG.info("团建费审批同步结束: {} ~ {}, 处理记录数={}", startDate, endDate, count);
+        } catch (Exception e) {
+            LOG.error("团建费审批同步失败: {}", e.getMessage(), e);
         }
     }
 
@@ -295,6 +382,20 @@ public class ScheduledTasks {
                 if (CollectionUtil.isNotEmpty(users) && users.size() == 1) {
                     User user = users.get(0);
                     if (user.getOaDelete() == null || !user.getOaDelete()) {
+                        // 查询user_oa表中同名记录，按createdate降序排列
+                        List<UserOa> userOas = userOaMapper.selectList(
+                            Wrappers.<UserOa>lambdaQuery()
+                                .eq(UserOa::getLastname, lastname)
+                                .orderByDesc(UserOa::getCreatedate));
+                        // 同名OA记录存在多条时，取createdate最新的一条，比较status确认是否为同一个人，避免同名不同人误删
+                        if (CollectionUtil.isNotEmpty(userOas) && userOas.size() >= 2) {
+                            UserOa latestOaUser = userOas.get(0);
+                            if (!Objects.equals(latestOaUser.getStatus(), userOa.getStatus())) {
+                                LOG.warn("OA离职用户处理跳过: 姓名为{}在user_oa表中存在{}条同名记录, 最新记录status={}与当前OA记录status={}不一致, 疑似同名不同人/同人多份合同或转岗",
+                                    lastname, userOas.size(), latestOaUser.getStatus(), userOa.getStatus());
+                                continue;
+                            }
+                        }
                         user.setOaDelete(true);
                         userMapper.updateById(user);
                         // 从Redis中移除离职用户

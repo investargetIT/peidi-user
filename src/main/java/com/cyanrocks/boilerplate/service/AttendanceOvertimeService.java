@@ -85,6 +85,11 @@ public class AttendanceOvertimeService {
             LOG.warn("获取加班审批详情失败: processInstanceId={}", processInstanceId);
             return 0;
         }
+        // COMPLETED包含"拒绝"结果，被拒的加班无效，不入库
+        if (!"agree".equalsIgnoreCase(detail.getStr("result"))) {
+            LOG.info("加班审批未通过，跳过: processInstanceId={}, result={}", processInstanceId, detail.getStr("result"));
+            return 0;
+        }
         JSONArray components = detail.getJSONArray("formComponentValues");
         if (null == components || components.isEmpty()) {
             LOG.warn("加班审批表单为空: processInstanceId={}", processInstanceId);
@@ -101,6 +106,10 @@ public class AttendanceOvertimeService {
             if ("partner".equals(bizAlias)) {
                 fallbackUsername = component.getStr("value");
                 partners = extractPartners(component.getStr("extValue"));
+            } else if ("TableField".equals(component.getStr("componentType"))
+                    && "加班人员信息填写".equals(component.getStr("name"))) {
+                // 真实模板中 partner 控件为空，加班人在该表格里逐行填写
+                extractPartnersFromTable(component.getStr("value"), partners);
             } else if ("startTime".equals(bizAlias)) {
                 startTime = parseFormTime(component.getStr("value"));
             } else if ("finishTime".equals(bizAlias)) {
@@ -183,6 +192,53 @@ public class AttendanceOvertimeService {
             LOG.warn("解析加班人extValue失败: {}", extValue);
         }
         return partners;
+    }
+
+    /**
+     * 从「加班人员信息填写」TableField 的 value JSON数组里提取所有加班人（追加到partners）
+     * 格式：
+     * [{"rowValue":[
+     *   {"label":"姓名","extendValue":[{"emplId":"256709336826150516","name":"李夏燕",...}],"value":"李夏燕","key":"InnerContactField_..."},
+     *   {"label":"加班地点","value":"诺德财富中心","key":"..."}
+     * ],"rowNumber":"..."}]
+     * 表格支持多人（每个rowNumber一行），姓名格子没有extendValue时兜底取value（此时钉钉userId为null）
+     */
+    private void extractPartnersFromTable(String value, java.util.List<String[]> partners) {
+        if (StrUtil.isBlank(value)) {
+            return;
+        }
+        try {
+            JSONArray rows = JSONUtil.parseArray(value);
+            for (Object obj : rows) {
+                JSONObject row = (JSONObject) obj;
+                JSONArray rowValue = row.getJSONArray("rowValue");
+                if (null == rowValue) {
+                    continue;
+                }
+                for (Object o2 : rowValue) {
+                    JSONObject cell = (JSONObject) o2;
+                    if (!"姓名".equals(cell.getStr("label"))) {
+                        continue;
+                    }
+                    String emplId = null;
+                    String name = cell.getStr("value");
+                    JSONArray extendValue = cell.getJSONArray("extendValue");
+                    if (null != extendValue && !extendValue.isEmpty()) {
+                        JSONObject person = extendValue.getJSONObject(0);
+                        if (null != person) {
+                            emplId = person.getStr("emplId");
+                            name = StrUtil.blankToDefault(person.getStr("name"), name);
+                        }
+                    }
+                    if (StrUtil.isNotBlank(emplId) || StrUtil.isNotBlank(name)) {
+                        partners.add(new String[]{emplId, name});
+                    }
+                    break;
+                }
+            }
+        } catch (Exception e) {
+            LOG.warn("解析加班人员信息填写表格失败: {}", value);
+        }
     }
 
     /**

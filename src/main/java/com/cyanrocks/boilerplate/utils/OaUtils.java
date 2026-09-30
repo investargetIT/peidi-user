@@ -190,9 +190,9 @@ public class OaUtils {
                     //todo 只有status=4.解聘 5.离职 6.退休 7.无效 才处理
                     if (!Arrays.asList("4", "5", "6", "7").contains(status)) continue;
                     UserOa userOa = new UserOa();
-                    if (object.getStr("lastname").equals("王琳")) {
-                        System.out.println();
-                    }
+//                    if (object.getStr("lastname").equals("王琳")) {
+//                        System.out.println();
+//                    }
                     userOa.setCompanystartdate(object.getStr("companystartdate"));
                     userOa.setTempresidentnumber(object.getStr("tempresidentnumber"));
                     userOa.setCreatedate(object.getStr("createdate"));

@@ -2,8 +2,10 @@ package com.cyanrocks.boilerplate.controller;
 
 import com.cyanrocks.boilerplate.service.AttendanceDeptService;
 import com.cyanrocks.boilerplate.service.AttendanceRecordService;
+import com.cyanrocks.boilerplate.service.AttendanceTeamBuildingExpenseService;
 import com.cyanrocks.boilerplate.vo.dto.AttendanceDailySummaryDTO;
 import com.cyanrocks.boilerplate.vo.response.PageResult;
+import com.cyanrocks.boilerplate.vo.response.TeamBuildingExpenseVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +31,8 @@ public class AttendanceController {
     private AttendanceRecordService attendanceRecordService;
     @Autowired
     private AttendanceDeptService attendanceDeptService;
+    @Autowired
+    private AttendanceTeamBuildingExpenseService attendanceTeamBuildingExpenseService;
 
     /**
      * 每日工时汇总分页查询（按工作日）
@@ -56,5 +60,18 @@ public class AttendanceController {
     @ApiOperation(value = "部门组织架构树")
     public List<Map<String, Object>> deptTree() {
         return attendanceDeptService.listDeptTree();
+    }
+
+    /**
+     * 团建费归属查询（按人聚合，月份为该人所有归属月份列表）
+     * 默认查询当年，可传year指定年份
+     * @param year 年份（可选，默认当年）
+     */
+    @GetMapping("/teamBuilding/expenses")
+    @ApiOperation(value = "团建费归属查询（按人聚合）")
+    public List<TeamBuildingExpenseVO> teamBuildingExpenses(
+            @RequestParam(value = "year", required = false) Integer year) {
+        int queryYear = (null == year) ? LocalDate.now().getYear() : year;
+        return attendanceTeamBuildingExpenseService.listByYear(queryYear);
     }
 }

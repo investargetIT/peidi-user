@@ -19,11 +19,12 @@
 //@SpringBootTest
 //public class AttendanceOvertimeSyncTest {
 //
+//
 //    private static final Logger LOG = LoggerFactory.getLogger(AttendanceOvertimeSyncTest.class);
 //
 //    /** 直接改这里：要同步的审批发起日期范围（含首尾） */
-//    private static final LocalDate SYNC_START_DATE = LocalDate.of(2026, 3, 1);
-//    private static final LocalDate SYNC_END_DATE = LocalDate.of(2026, 8, 25);
+//    private static final LocalDate SYNC_START_DATE = LocalDate.of(2026, 8, 1);
+//    private static final LocalDate SYNC_END_DATE = LocalDate.of(2026, 9, 30);
 //
 //    @Autowired
 //    private AttendanceOvertimeService attendanceOvertimeService;
