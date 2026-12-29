@@ -11,6 +11,8 @@ import com.aliyun.tea.TeaPair;
 import com.aliyun.teaopenapi.models.Config;
 import com.cyanrocks.boilerplate.config.EmailConfig;
 import com.cyanrocks.boilerplate.config.SmsConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +25,8 @@ import java.util.Map;
  */
 @Component
 public class EmailUtils {
+
+    private static final Logger LOG = LoggerFactory.getLogger(EmailUtils.class);
 
     @Autowired
     private EmailConfig emailConfig;
@@ -92,7 +96,8 @@ public class EmailUtils {
             TeaException error = new TeaException(_error.getMessage(), _error);
             // 此处仅做打印展示，请谨慎对待异常处理，在工程项目中切勿直接忽略异常。
             // 错误 message
-            System.out.println(error.getMessage());
+//            System.out.println(error.getMessage());
+            LOG.error("发送邮箱验证码失败: {}", error.getMessage());
         }
 
     }

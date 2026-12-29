@@ -9,10 +9,13 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cyanrocks.boilerplate.dao.entity.AttendanceUser;
 import com.cyanrocks.boilerplate.dao.entity.User;
 import com.cyanrocks.boilerplate.dao.entity.UserOa;
+import com.cyanrocks.boilerplate.dao.entity.UserSite;
 import com.cyanrocks.boilerplate.dao.mapper.AttendanceUserMapper;
 import com.cyanrocks.boilerplate.dao.mapper.UserInfoMapper;
 import com.cyanrocks.boilerplate.dao.mapper.UserMapper;
 import com.cyanrocks.boilerplate.dao.mapper.UserOaMapper;
+import com.cyanrocks.boilerplate.dao.mapper.UserSiteMapper;
+import com.cyanrocks.boilerplate.utils.DingTalkRobotUtils;
 import com.cyanrocks.boilerplate.utils.DingUtils;
 import com.cyanrocks.boilerplate.utils.OaUtils;
 import com.cyanrocks.boilerplate.vo.dto.DingDepartmentDTO;
@@ -31,9 +34,13 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * @Author wjq
@@ -46,6 +53,12 @@ public class ScheduledTasks {
     private static final Logger LOG = LoggerFactory.getLogger(ScheduledTasks.class);
 
     private static final String USER_REDIS_KEY = "peidi:user:dingids";
+    private static final Set<String> LEFT_OA_STATUSES =
+            Collections.unmodifiableSet(new HashSet<>(Arrays.asList("4", "5", "6", "7")));
+    /** 上海哈宠(21 / 站点12) 统一归类到佩蒂智创杭州(3) */
+    private static final String SHANGHAI_HACHONG_SUBCOMPANY_ID = "21";
+    private static final long SHANGHAI_HACHONG_SITE_ID = 12L;
+    private static final long HANGZHOU_SITE_ID = 3L;
     @Value("${union.send.kpi.id}")
     private String UNION_SEND_KPI_ID;
     @Value("${dingding.corpid}")
@@ -59,6 +72,9 @@ public class ScheduledTasks {
     /** 标准工时考勤组ID（工时看板） */
     @Value("${attendance.group.id:209090469}")
     private Long ATTENDANCE_GROUP_ID;
+    /** 人员同步通知钉钉群机器人 access_token */
+    @Value("${user.sync.dingtalk.robot-token:}")
+    private String USER_SYNC_ROBOT_TOKEN;
 
 
     @Autowired
@@ -80,10 +96,15 @@ public class ScheduledTasks {
     @Autowired
     private DingUtils dingUtils;
     @Autowired
+    private DingTalkRobotUtils dingTalkRobotUtils;
+    @Autowired
     private StringRedisTemplate stringRedisTemplate;
     @Autowired
     private OaUtils oaUtils;
+    @Autowired
     private UserOaMapper userOaMapper;
+    @Autowired
+    private UserSiteMapper userSiteMapper;
 
     /**
      * 同步考勤组参与人员userId（每天早上9点30）
@@ -348,6 +369,8 @@ public class ScheduledTasks {
     public void deleteUserInfo() {
         LOG.info("离职用户处理开始: {}", new java.util.Date());
         List<User> userList = userMapper.selectList(Wrappers.<User>lambdaQuery().isNotNull(User::getDingId));
+        int dingMarkedLeftCount = 0;
+        int dingCheckErrorCount = 0;
         //数据同步来自dingding
         for (User user : userList) {
             try {
@@ -358,85 +381,133 @@ public class ScheduledTasks {
                     userMapper.updateById(user);
                     // 从Redis中移除离职用户
                     stringRedisTemplate.opsForSet().remove(USER_REDIS_KEY, user.getDingId());
+                    dingMarkedLeftCount++;
                     LOG.info("用户已离职: userId={}, dingId={}", user.getId(), user.getDingId());
                 }
-                if (user.getOaDelete() && jsonObject != null) {
+                if (Boolean.TRUE.equals(user.getOaDelete()) && jsonObject != null) {
                     //debug : 实际用户没有在dd中删除,因为网络等其他原因被删除的时候在此debug
                 }
             } catch (Exception e) {
+                dingCheckErrorCount++;
                 // API调用失败（网络异常、Token过期等），不设置oaDelete，记录日志
                 LOG.error("检查用户离职状态失败, userId={}, dingId={}: {}", user.getId(), user.getDingId(), e.getMessage());
             }
         }
-        //数据同步来自温州总部系统
-        oaUtils.getoken(oaUtilUrl);
-        //一业一百条一共100*100=10000条数据
-        for (int i = 0; i < 101; i++) {
-            //获取到状态是4.解聘 5.离职 6.退休 7.无效
-            List<UserOa> oaUserInfo = oaUtils.getOaUserInfo(i + 1);
-            for (UserOa userOa : oaUserInfo) {
-                String lastname = userOa.getLastname();
-                List<User> users = userMapper.selectList(Wrappers.<User>lambdaQuery().eq(User::getUsername, lastname));
-
-                // 1. 如果数组不为空且数组长度等于1，且oa_delete!=1的情况下修改用户状态为离职
-                if (CollectionUtil.isNotEmpty(users) && users.size() == 1) {
-                    User user = users.get(0);
-                    if (user.getOaDelete() == null || !user.getOaDelete()) {
-                        // 查询user_oa表中同名记录，按createdate降序排列
-                        List<UserOa> userOas = userOaMapper.selectList(
-                            Wrappers.<UserOa>lambdaQuery()
-                                .eq(UserOa::getLastname, lastname)
-                                .orderByDesc(UserOa::getCreatedate));
-                        // 同名OA记录存在多条时，取createdate最新的一条，比较status确认是否为同一个人，避免同名不同人误删
-                        if (CollectionUtil.isNotEmpty(userOas) && userOas.size() >= 2) {
-                            UserOa latestOaUser = userOas.get(0);
-                            if (!Objects.equals(latestOaUser.getStatus(), userOa.getStatus())) {
-                                LOG.warn("OA离职用户处理跳过: 姓名为{}在user_oa表中存在{}条同名记录, 最新记录status={}与当前OA记录status={}不一致, 疑似同名不同人/同人多份合同或转岗",
-                                    lastname, userOas.size(), latestOaUser.getStatus(), userOa.getStatus());
-                                continue;
-                            }
-                        }
-                        user.setOaDelete(true);
-                        userMapper.updateById(user);
-                        // 从Redis中移除离职用户
-                        stringRedisTemplate.opsForSet().remove(USER_REDIS_KEY, user.getDingId());
-                        LOG.info("OA离职用户处理成功: userId={}, username={}, dingId={}", user.getId(), user.getUsername(), user.getDingId());
-                    }
-                }
-                // 2. 如果数组长度大于等于2的情况下，循环数组，增加电话为搜索条件继续查询，直到查询到唯一用户时才修改离职状态
-                else if (users != null && users.size() >= 2) {
-                    String oaMobile = userOa.getMobile();
-                    if (StringUtils.isNotBlank(oaMobile)) {
-                        // 使用姓名和电话双重条件查询唯一用户
-                        List<User> filteredUsers = userMapper.selectList(
-                            Wrappers.<User>lambdaQuery()
-                                .eq(User::getUsername, lastname)
-                                .eq(User::getMobile, oaMobile)
-                        );
-                        if (filteredUsers.size() == 1) {
-                            User user = filteredUsers.get(0);
-                            if (user.getOaDelete() == null || !user.getOaDelete()) {
-                                user.setOaDelete(true);
-                                userMapper.updateById(user);
-                                // 从Redis中移除离职用户
-                                stringRedisTemplate.opsForSet().remove(USER_REDIS_KEY, user.getDingId());
-                                LOG.info("OA离职用户处理成功(通过电话匹配): userId={}, username={}, mobile={}, dingId={}",
-                                    user.getId(), user.getUsername(), user.getMobile(), user.getDingId());
-                            }
-                        } else {
-                            LOG.warn("OA离职用户处理失败: 姓名为{}且电话为{}的用户不唯一或不存在, 查询到{}条记录",
-                                lastname, oaMobile, filteredUsers.size());
-                        }
-                    } else {
-                        LOG.warn("OA离职用户处理失败: 姓名为{}存在多个用户({}个), 但OA电话为空, 无法唯一确定",
-                            lastname, users.size());
-                    }
-                }
-            }
-
+        // 数据同步来自温州总部 OA：先全量 upsert 同步 user_oa 表，再按分部对齐判定离职
+        Map<String, Integer> oaSyncStats;
+        try {
+            oaSyncStats = oaUtils.syncAllOaUsers(oaUtilUrl);
+        } catch (Exception e) {
+            LOG.error("OA全量同步user_oa失败，跳过本次OA离职判定: {}", e.getMessage(), e);
+            sendUserSyncNotify("失败", dingMarkedLeftCount, dingCheckErrorCount, null, 0, 0, 0, e.getMessage());
+            LOG.info("离职用户处理结束: {}", new java.util.Date());
+            return;
         }
 
+        // 构建 泛微分部ID -> user_site.id 映射（21 上海哈宠归入 3 佩蒂智创杭州）
+        List<UserSite> sites = userSiteMapper.selectList(
+                Wrappers.<UserSite>lambdaQuery().isNotNull(UserSite::getOaSubcompanyId));
+        Map<String, Long> subcompanyToSiteId = new HashMap<>();
+        for (UserSite site : sites) {
+            if (StringUtils.isNotBlank(site.getOaSubcompanyId())) {
+                subcompanyToSiteId.put(site.getOaSubcompanyId().trim(), site.getId());
+            }
+        }
+
+        // 将最新 user_oa 记录按「姓名#基地ID」分组，仅当同分部同名全部记录均为离职(4/5/6/7)时才标记离职
+        List<UserOa> allOaUsers = userOaMapper.selectList(
+                Wrappers.<UserOa>lambdaQuery()
+                        .select(UserOa::getOaId, UserOa::getLastname, UserOa::getSubcompanyid1,
+                                UserOa::getStatus, UserOa::getMobile));
+        Map<String, List<UserOa>> oaGroupMap = new HashMap<>();
+        for (UserOa oa : allOaUsers) {
+            if (StringUtils.isBlank(oa.getLastname()) || StringUtils.isBlank(oa.getSubcompanyid1())) {
+                continue;
+            }
+            String subId = oa.getSubcompanyid1().trim();
+            Long mappedSiteId = SHANGHAI_HACHONG_SUBCOMPANY_ID.equals(subId)
+                    ? HANGZHOU_SITE_ID : subcompanyToSiteId.get(subId);
+            if (mappedSiteId == null) {
+                continue;
+            }
+            String key = oa.getLastname().trim() + "#" + mappedSiteId;
+            oaGroupMap.computeIfAbsent(key, k -> new ArrayList<>()).add(oa);
+        }
+
+        // 仅检查尚未标记离职的用户（含带 ding_id 的用户，与钉钉检查并行生效）
+        List<User> activeUsers = userMapper.selectList(
+                Wrappers.<User>lambdaQuery()
+                        .select(User::getId, User::getUsername, User::getMobile,
+                                User::getDataSource, User::getDingId, User::getOaDelete)
+                        .and(w -> w.eq(User::getOaDelete, false).or().isNull(User::getOaDelete)));
+        int markedLeftCount = 0;
+        int skippedMixedCount = 0;
+        for (User user : activeUsers) {
+            if (StringUtils.isBlank(user.getUsername()) || user.getDataSource() == null) {
+                continue;
+            }
+            long userSiteId = Long.valueOf(SHANGHAI_HACHONG_SITE_ID).equals(user.getDataSource())
+                    ? HANGZHOU_SITE_ID : user.getDataSource();
+            String key = user.getUsername().trim() + "#" + userSiteId;
+            List<UserOa> matchedOas = oaGroupMap.get(key);
+            if (CollectionUtil.isEmpty(matchedOas)) {
+                continue;
+            }
+            List<UserOa> notLeftList = matchedOas.stream()
+                    .filter(oa -> !LEFT_OA_STATUSES.contains(oa.getStatus()))
+                    .collect(Collectors.toList());
+            if (CollectionUtil.isNotEmpty(notLeftList)) {
+                if (matchedOas.size() >= 2 && notLeftList.size() < matchedOas.size()) {
+                    skippedMixedCount++;
+                    LOG.warn("OA离职用户处理跳过: userId={}, username={}, siteId={} 在同分部存在{}条OA记录, 其中{}条状态非离职({}), 疑似同名不同人或转岗",
+                            user.getId(), user.getUsername(), userSiteId, matchedOas.size(), notLeftList.size(),
+                            notLeftList.stream().map(UserOa::getStatus).collect(Collectors.joining(",")));
+                }
+                continue;
+            }
+            // 同分部同名所有 OA 记录均为离职状态(4/5/6/7)，仅更新 oa_delete 列
+            userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                    .eq(User::getId, user.getId())
+                    .set(User::getOaDelete, true));
+            if (StringUtils.isNotBlank(user.getDingId())) {
+                stringRedisTemplate.opsForSet().remove(USER_REDIS_KEY, user.getDingId());
+            }
+            markedLeftCount++;
+            LOG.info("OA离职用户处理成功: userId={}, username={}, siteId={}, dingId={}, 匹配OA条数={}",
+                    user.getId(), user.getUsername(), userSiteId, user.getDingId(), matchedOas.size());
+        }
+        LOG.info("OA离职用户判定完成: 在职待检={}, 标记离职={}, 混合状态跳过={}",
+                activeUsers.size(), markedLeftCount, skippedMixedCount);
+        sendUserSyncNotify("成功", dingMarkedLeftCount, dingCheckErrorCount, oaSyncStats,
+                activeUsers.size(), markedLeftCount, skippedMixedCount, null);
+
         LOG.info("离职用户处理结束: {}", new java.util.Date());
+    }
+
+    /**
+     * 推送人员同步结果到钉钉群机器人（标题：人员同步通知）
+     */
+    private void sendUserSyncNotify(String result, int dingMarkedLeftCount, int dingCheckErrorCount,
+                                    Map<String, Integer> oaSyncStats, int oaActiveChecked,
+                                    int oaMarkedLeftCount, int oaSkippedMixedCount, String errorMsg) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("人员同步通知\n");
+        sb.append("状态：").append(result).append("\n");
+        sb.append("时间：").append(LocalDateTime.now().withNano(0).toString().replace('T', ' ')).append("\n");
+        sb.append("钉钉检查：标记离职 ").append(dingMarkedLeftCount).append(" 人，接口异常 ").append(dingCheckErrorCount).append(" 人\n");
+        if (oaSyncStats != null) {
+            sb.append("OA同步user_oa：拉取 ").append(oaSyncStats.getOrDefault("fetched", 0))
+                    .append("，新增 ").append(oaSyncStats.getOrDefault("inserted", 0))
+                    .append("，更新 ").append(oaSyncStats.getOrDefault("updated", 0))
+                    .append("，未变 ").append(oaSyncStats.getOrDefault("unchanged", 0))
+                    .append("，跳过 ").append(oaSyncStats.getOrDefault("skipped", 0)).append("\n");
+            sb.append("OA离职判定：在职待检 ").append(oaActiveChecked)
+                    .append(" 人，标记离职 ").append(oaMarkedLeftCount)
+                    .append(" 人，混合状态跳过 ").append(oaSkippedMixedCount).append(" 人");
+        } else {
+            sb.append("OA同步user_oa失败：").append(errorMsg);
+        }
+        dingTalkRobotUtils.sendText(USER_SYNC_ROBOT_TOKEN, sb.toString());
     }
 
     /**
@@ -464,7 +535,7 @@ public class ScheduledTasks {
             DingUserDTO dataUser = userinfoByUserid.toBean(DingUserDTO.class);
             Long deptId = dataUser.getDept_order_list().get(0).getDept_id();
             DingDepartmentDTO dataDepart = dingUtils.getDingDepartment(deptId).toBean(DingDepartmentDTO.class);
-            System.out.println();
+//            System.out.println();
 
             String appUrl = PM_APP_URL;
             String encodedUrl;

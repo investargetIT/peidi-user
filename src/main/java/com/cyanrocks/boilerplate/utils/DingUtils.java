@@ -16,6 +16,8 @@ import com.cyanrocks.boilerplate.utils.http.HttpClientService;
 import com.cyanrocks.boilerplate.utils.http.HttpResponseContent;
 import com.cyanrocks.boilerplate.utils.http.HttpTimeoutConfig;
 import com.cyanrocks.boilerplate.utils.http.HttpUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,6 +37,8 @@ import java.util.List;
  */
 @Component
 public class DingUtils {
+
+    private static final Logger LOG = LoggerFactory.getLogger(DingUtils.class);
 
     @Value("${dingding.appkey}")
     private String DingDing_APPKEY;
@@ -77,7 +81,8 @@ public class DingUtils {
         } catch (Exception e) {
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
         if (200 != content.getStatusCode() || 0 != contentJson.getInt("errcode")) {
             return null;
@@ -103,16 +108,19 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取用户信息网络异常: " + e.getMessage());
+            // System.out.println("获取用户信息网络异常: " + e.getMessage());
+            LOG.error("{}", "获取用户信息网络异常: " + e.getMessage());
             throw new RuntimeException("获取钉钉用户信息网络异常: " + e.getMessage(), e);
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
         int errcode = contentJson.getInt("errcode");
 
         // Token过期，尝试刷新后重试一次
         if (errcode == 40014 || errcode == 42001) {
-            System.out.println("Token已过期，尝试刷新Token重试");
+            // System.out.println("Token已过期，尝试刷新Token重试");
+            LOG.warn("{}", "Token已过期，尝试刷新Token重试");
             stringRedisTemplate.delete(REDIS_KEY);
             token = this.getToken();
             url = "https://oapi.dingtalk.com/topapi/v2/user/get?access_token=" + token;
@@ -120,7 +128,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取用户信息网络异常: " + e.getMessage());
+                // System.out.println("重试获取用户信息网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取用户信息网络异常: " + e.getMessage());
                 throw new RuntimeException("获取钉钉用户信息网络异常: " + e.getMessage(), e);
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -133,7 +142,8 @@ public class DingUtils {
 
         // 用户不存在（已离职或被删除），返回null
         if (errcode == 60121) {
-            System.out.println("用户不存在(已离职): userId=" + userId);
+            // System.out.println("用户不存在(已离职): userId=" + userId);
+            LOG.warn("{}", "用户不存在(已离职): userId=" + userId);
             return null;
         }
 
@@ -160,7 +170,8 @@ public class DingUtils {
         } catch (Exception e) {
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
         if (200 != content.getStatusCode() || 0 != contentJson.getInt("errcode")) {
             return null;
@@ -183,7 +194,8 @@ public class DingUtils {
         } catch (Exception e) {
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
         if (200 != content.getStatusCode() || 0 != contentJson.getInt("errcode")) {
             return null;
@@ -216,7 +228,8 @@ public class DingUtils {
             sha1.update(plain.getBytes("UTF-8"));
             return byteToHex(sha1.digest());
         } catch (Exception e) {
-            System.out.println(e.getMessage());
+            // System.out.println(e.getMessage());
+            LOG.info("{}", e.getMessage());
             ;
         }
 
@@ -259,7 +272,8 @@ public class DingUtils {
             content = httpClientService.doGet(url, null, null,
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println(e.getMessage());
+            // System.out.println(e.getMessage());
+            LOG.info("{}", e.getMessage());
             return null;
         }
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
@@ -288,7 +302,8 @@ public class DingUtils {
         } catch (Exception _err) {
             TeaException err = new TeaException(_err.getMessage(), _err);
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("getOauth2Token error: " + err.code + " " + err.message);
+                // System.out.println("getOauth2Token error: " + err.code + " " + err.message);
+                LOG.error("{}", "getOauth2Token error: " + err.code + " " + err.message);
             }
 
         }
@@ -310,7 +325,8 @@ public class DingUtils {
         } catch (Exception _err) {
             TeaException err = new TeaException(_err.getMessage(), _err);
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("getJsapiTicket error: " + err.code + " " + err.message);
+                // System.out.println("getJsapiTicket error: " + err.code + " " + err.message);
+                LOG.error("{}", "getJsapiTicket error: " + err.code + " " + err.message);
             }
         }
         return null;
@@ -368,13 +384,15 @@ public class DingUtils {
             client.batchSendOTOWithOptions(batchSendOTORequest, batchSendOTOHeaders, new RuntimeOptions());
         } catch (TeaException err) {
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println(err.message);
+                // System.out.println(err.message);
+                LOG.error("{}", err.message);
             }
 
         } catch (Exception _err) {
             TeaException err = new TeaException(_err.getMessage(), _err);
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println(err.message);
+                // System.out.println(err.message);
+                LOG.error("{}", err.message);
             }
 
         }
@@ -402,16 +420,19 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取考勤组人员列表网络异常: " + e.getMessage());
+            // System.out.println("获取考勤组人员列表网络异常: " + e.getMessage());
+            LOG.error("{}", "获取考勤组人员列表网络异常: " + e.getMessage());
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
 
         // Token过期，尝试刷新后重试一次
         int errcode = contentJson.getInt("errcode");
         if (200 != content.getStatusCode() || errcode == 40014 || errcode == 42001) {
-            System.out.println("Token已过期，尝试刷新Token重试");
+            // System.out.println("Token已过期，尝试刷新Token重试");
+            LOG.warn("{}", "Token已过期，尝试刷新Token重试");
             stringRedisTemplate.delete(REDIS_KEY);
             token = this.getToken();
             url = "https://oapi.dingtalk.com/topapi/attendance/group/memberusers/list?access_token=" + token;
@@ -419,7 +440,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取考勤组人员列表网络异常: " + e.getMessage());
+                // System.out.println("重试获取考勤组人员列表网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取考勤组人员列表网络异常: " + e.getMessage());
                 return null;
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -427,7 +449,8 @@ public class DingUtils {
         }
 
         if (200 != content.getStatusCode() || 0 != errcode) {
-            System.out.println("获取考勤组人员列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            // System.out.println("获取考勤组人员列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取考勤组人员列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
             return null;
         }
         return contentJson.getJSONObject("result");
@@ -485,16 +508,19 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取打卡结果网络异常: " + e.getMessage());
+            // System.out.println("获取打卡结果网络异常: " + e.getMessage());
+            LOG.error("{}", "获取打卡结果网络异常: " + e.getMessage());
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
 
         // Token过期，尝试刷新后重试一次
         int errcode = contentJson.getInt("errcode");
         if (200 != content.getStatusCode() || errcode == 40014 || errcode == 42001) {
-            System.out.println("Token已过期，尝试刷新Token重试");
+            // System.out.println("Token已过期，尝试刷新Token重试");
+            LOG.warn("{}", "Token已过期，尝试刷新Token重试");
             stringRedisTemplate.delete(REDIS_KEY);
             token = this.getToken();
             url = "https://oapi.dingtalk.com/attendance/list?access_token=" + token;
@@ -502,7 +528,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取打卡结果网络异常: " + e.getMessage());
+                // System.out.println("重试获取打卡结果网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取打卡结果网络异常: " + e.getMessage());
                 return null;
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -510,7 +537,8 @@ public class DingUtils {
         }
 
         if (200 != content.getStatusCode() || 0 != errcode) {
-            System.out.println("获取打卡结果失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            // System.out.println("获取打卡结果失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取打卡结果失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
             return null;
         }
         return contentJson;
@@ -544,16 +572,19 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取请假状态网络异常: " + e.getMessage());
+            // System.out.println("获取请假状态网络异常: " + e.getMessage());
+            LOG.error("{}", "获取请假状态网络异常: " + e.getMessage());
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
 
         // Token过期，尝试刷新后重试一次
         int errcode = contentJson.getInt("errcode");
         if (200 != content.getStatusCode() || errcode == 40014 || errcode == 42001) {
-            System.out.println("Token已过期，尝试刷新Token重试");
+            // System.out.println("Token已过期，尝试刷新Token重试");
+            LOG.warn("{}", "Token已过期，尝试刷新Token重试");
             stringRedisTemplate.delete(REDIS_KEY);
             token = this.getToken();
             url = "https://oapi.dingtalk.com/topapi/attendance/getleavestatus?access_token=" + token;
@@ -561,7 +592,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取请假状态网络异常: " + e.getMessage());
+                // System.out.println("重试获取请假状态网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取请假状态网络异常: " + e.getMessage());
                 return null;
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -569,7 +601,8 @@ public class DingUtils {
         }
 
         if (200 != content.getStatusCode() || 0 != errcode) {
-            System.out.println("获取请假状态失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            // System.out.println("获取请假状态失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取请假状态失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
             return null;
         }
         return contentJson;
@@ -651,16 +684,19 @@ public class DingUtils {
             config.regionId = "central";
             com.aliyun.dingtalktodo_1_0.Client client = new com.aliyun.dingtalktodo_1_0.Client(config);
             client.deleteTodoTaskWithOptions(UNION_ID, taskId, deleteTodoTaskRequest, deleteTodoTaskHeaders, new RuntimeOptions());
-            System.out.println("删除待办任务成功: taskId=" + taskId);
+            // System.out.println("删除待办任务成功: taskId=" + taskId);
+            LOG.info("{}", "删除待办任务成功: taskId=" + taskId);
         } catch (TeaException err) {
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("删除待办任务失败: " + err.code + " " + err.message);
+                // System.out.println("删除待办任务失败: " + err.code + " " + err.message);
+                LOG.error("{}", "删除待办任务失败: " + err.code + " " + err.message);
             }
 
         } catch (Exception _err) {
             TeaException err = new TeaException(_err.getMessage(), _err);
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("删除待办任务失败: " + err.code + " " + err.message);
+                // System.out.println("删除待办任务失败: " + err.code + " " + err.message);
+                LOG.error("{}", "删除待办任务失败: " + err.code + " " + err.message);
             }
 
         }
@@ -689,13 +725,16 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取部门用户列表失败: " + e.getMessage());
+            // System.out.println("获取部门用户列表失败: " + e.getMessage());
+            LOG.error("{}", "获取部门用户列表失败: " + e.getMessage());
             return null;
         }
-        System.out.println(content);
+        // System.out.println(content);
+        LOG.info("{}", content);
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
         if (200 != content.getStatusCode() || 0 != contentJson.getInt("errcode")) {
-            System.out.println("获取部门用户列表失败: " + contentJson.getStr("errmsg"));
+            // System.out.println("获取部门用户列表失败: " + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取部门用户列表失败: " + contentJson.getStr("errmsg"));
             return null;
         }
         return contentJson.getJSONObject("result");
@@ -727,7 +766,8 @@ public class DingUtils {
             token = this.getOauth2Token();
         }
         if (null == token) {
-            System.out.println("获取OAuth2Token失败");
+            // System.out.println("获取OAuth2Token失败");
+            LOG.error("{}", "获取OAuth2Token失败");
             return null;
         }
 
@@ -766,18 +806,21 @@ public class DingUtils {
             config.regionId = "central";
             com.aliyun.dingtalktodo_1_0.Client client = new com.aliyun.dingtalktodo_1_0.Client(config);
             CreateTodoTaskResponse res = client.createTodoTaskWithOptions(UNION_ID, createTodoTaskRequest, createTodoTaskHeaders, new RuntimeOptions());
-            System.out.println("创建待办任务成功: taskId=" + res.getBody().getId() + ", subject=" + subject);
+            // System.out.println("创建待办任务成功: taskId=" + res.getBody().getId() + ", subject=" + subject);
+            LOG.info("{}", "创建待办任务成功: taskId=" + res.getBody().getId() + ", subject=" + subject);
             return res.getBody().getId();
 
         } catch (TeaException err) {
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("创建待办任务失败: " + err.code + " " + err.message);
+                // System.out.println("创建待办任务失败: " + err.code + " " + err.message);
+                LOG.error("{}", "创建待办任务失败: " + err.code + " " + err.message);
             }
 
         } catch (Exception _err) {
             TeaException err = new TeaException(_err.getMessage(), _err);
             if (!com.aliyun.teautil.Common.empty(err.code) && !com.aliyun.teautil.Common.empty(err.message)) {
-                System.out.println("创建待办任务失败: " + err.code + " " + err.message);
+                // System.out.println("创建待办任务失败: " + err.code + " " + err.message);
+                LOG.error("{}", "创建待办任务失败: " + err.code + " " + err.message);
             }
 
         }
@@ -837,7 +880,8 @@ public class DingUtils {
             }
             return allIds;
         } catch (Exception e) {
-            System.out.println("获取审批实例ID列表异常: " + e.getMessage());
+            // System.out.println("获取审批实例ID列表异常: " + e.getMessage());
+            LOG.error("{}", "获取审批实例ID列表异常: " + e.getMessage());
             return null;
         }
     }
@@ -867,7 +911,8 @@ public class DingUtils {
             // 转成hutool JSONObject便于调用方解析
             return JSONUtil.parseObj(JSONUtil.toJsonStr(body.getResult()));
         } catch (Exception e) {
-            System.out.println("获取审批实例详情异常: processInstanceId=" + processInstanceId + ", " + e.getMessage());
+            // System.out.println("获取审批实例详情异常: processInstanceId=" + processInstanceId + ", " + e.getMessage());
+            LOG.error("{}", "获取审批实例详情异常: processInstanceId=" + processInstanceId + ", " + e.getMessage());
             return null;
         }
     }
@@ -930,12 +975,14 @@ public class DingUtils {
                 return doGetSubDepartments(parentDeptId);
             } catch (DingQpsLimitException e) {
                 if (attempt == DEPT_API_MAX_RETRY) {
-                    System.out.println("获取子部门列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
+                    // System.out.println("获取子部门列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
+                    LOG.error("{}", "获取子部门列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
                     return null;
                 }
                 long backoff = attempt * 1000L;
-                System.out.println("获取子部门列表触发钉钉QPS限流, " + backoff + "ms后重试(" + attempt + "/"
-                        + (DEPT_API_MAX_RETRY - 1) + "): " + e.getMessage());
+//                System.out.println("获取子部门列表触发钉钉QPS限流, " + backoff + "ms后重试(" + attempt + "/"
+//                        + (DEPT_API_MAX_RETRY - 1) + "): " + e.getMessage());
+                LOG.warn("获取子部门列表触发钉钉QPS限流, {}ms后重试({}/{}): {}", backoff, attempt, DEPT_API_MAX_RETRY - 1, e.getMessage());
                 try {
                     Thread.sleep(backoff);
                 } catch (InterruptedException ie) {
@@ -962,7 +1009,8 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取子部门列表网络异常: " + e.getMessage());
+            // System.out.println("获取子部门列表网络异常: " + e.getMessage());
+            LOG.error("{}", "获取子部门列表网络异常: " + e.getMessage());
             return null;
         }
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
@@ -977,7 +1025,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取子部门列表网络异常: " + e.getMessage());
+                // System.out.println("重试获取子部门列表网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取子部门列表网络异常: " + e.getMessage());
                 return null;
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -988,7 +1037,8 @@ public class DingUtils {
             if (errcode == ERR_QPS_LIMIT) {
                 throw new DingQpsLimitException("errcode=88, errmsg=" + contentJson.getStr("errmsg"));
             }
-            System.out.println("获取子部门列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            // System.out.println("获取子部门列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取子部门列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
             return null;
         }
         cn.hutool.json.JSONArray result = contentJson.getJSONArray("result");
@@ -1015,12 +1065,14 @@ public class DingUtils {
                 return doGetDeptUserIds(deptId);
             } catch (DingQpsLimitException e) {
                 if (attempt == DEPT_API_MAX_RETRY) {
-                    System.out.println("获取部门员工列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
+                    // System.out.println("获取部门员工列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
+                    LOG.error("{}", "获取部门员工列表失败(重试" + (attempt - 1) + "次后仍被限流): " + e.getMessage());
                     return null;
                 }
                 long backoff = attempt * 1000L;
-                System.out.println("获取部门员工列表触发钉钉QPS限流, " + backoff + "ms后重试(" + attempt + "/"
-                        + (DEPT_API_MAX_RETRY - 1) + "): " + e.getMessage());
+//                System.out.println("获取部门员工列表触发钉钉QPS限流, " + backoff + "ms后重试(" + attempt + "/"
+//                        + (DEPT_API_MAX_RETRY - 1) + "): " + e.getMessage());
+                LOG.warn("获取部门员工列表触发钉钉QPS限流, {}ms后重试({}/{}): {}", backoff, attempt, DEPT_API_MAX_RETRY - 1, e.getMessage());
                 try {
                     Thread.sleep(backoff);
                 } catch (InterruptedException ie) {
@@ -1046,7 +1098,8 @@ public class DingUtils {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println("获取部门员工列表网络异常: " + e.getMessage());
+            // System.out.println("获取部门员工列表网络异常: " + e.getMessage());
+            LOG.error("{}", "获取部门员工列表网络异常: " + e.getMessage());
             return null;
         }
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
@@ -1061,7 +1114,8 @@ public class DingUtils {
                 content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                         HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
             } catch (Exception e) {
-                System.out.println("重试获取部门员工列表网络异常: " + e.getMessage());
+                // System.out.println("重试获取部门员工列表网络异常: " + e.getMessage());
+                LOG.error("{}", "重试获取部门员工列表网络异常: " + e.getMessage());
                 return null;
             }
             contentJson = JSONUtil.parseObj(content.getContent());
@@ -1072,7 +1126,8 @@ public class DingUtils {
             if (errcode == ERR_QPS_LIMIT) {
                 throw new DingQpsLimitException("errcode=88, errmsg=" + contentJson.getStr("errmsg"));
             }
-            System.out.println("获取部门员工列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            // System.out.println("获取部门员工列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
+            LOG.error("{}", "获取部门员工列表失败: errcode=" + errcode + ", errmsg=" + contentJson.getStr("errmsg"));
             return null;
         }
         JSONObject result = contentJson.getJSONObject("result");

@@ -12,6 +12,8 @@ import com.cyanrocks.boilerplate.utils.http.HttpTimeoutConfig;
 import com.cyanrocks.boilerplate.utils.http.HttpUtils;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -37,6 +39,8 @@ import java.util.Map;
 @Api(tags = {"转发接口"})
 public class TranspondController {
 
+    private static final Logger LOG = LoggerFactory.getLogger(TranspondController.class);
+
     @Autowired
     private HttpClientService httpClientService;
 
@@ -59,11 +63,13 @@ public class TranspondController {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println(e.getMessage() + "username:" + username + " password:" + password);
+//            System.out.println(e.getMessage() + "username:" + username + " password:" + password);
+            LOG.error("newbi-session 请求失败, username={}: {}", username, e.getMessage());
             return "";
         }
         JSONObject contentJson = JSONUtil.parseObj(content.getContent());
-        System.out.println(contentJson);
+//        System.out.println(contentJson);
+        LOG.info("newbi-session response: {}", contentJson);
         return contentJson.getStr("id");
     }
 
@@ -84,10 +90,12 @@ public class TranspondController {
             content = httpClientService.doPost(url, null, JSONUtil.toJsonStr(jsonObject),
                     HttpUtils.initHttpClientContext(null, new HttpTimeoutConfig(300000)));
         } catch (Exception e) {
-            System.out.println(e.getMessage() + "firstName:" + firstName + " lastName:" + lastName + " email:" + email + " password:" + password);
+//            System.out.println(e.getMessage() + "firstName:" + firstName + " lastName:" + lastName + " email:" + email + " password:" + password);
+            LOG.error("newbi-user 请求失败, firstName={}, lastName={}, email={}: {}", firstName, lastName, email, e.getMessage());
             throw new BusinessException(500, "转发失败");
         }
-        System.out.println(content.getContent());
+//        System.out.println(content.getContent());
+        LOG.info("newbi-user response: {}", content.getContent());
     }
 
     @GetMapping("/query-sql")

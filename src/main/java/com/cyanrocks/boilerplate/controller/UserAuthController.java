@@ -195,7 +195,8 @@ public class UserAuthController {
         vo.setUsername(userToken.getUsername());
         vo.setId(userToken.getUserId());
         if (null != userToken.getUserId()) {
-            System.out.println(userToken.getUserId());
+//            System.out.println(userToken.getUserId());
+            logger.debug("user-check userId={}", userToken.getUserId());
             User user = userMapper.selectById(userToken.getUserId());
             vo.setDataSource(user.getDataSource());
             vo.setDeptId(user.getDeptId());

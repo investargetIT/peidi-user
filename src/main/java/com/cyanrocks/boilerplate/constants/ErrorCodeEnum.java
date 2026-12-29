@@ -73,6 +73,26 @@ public enum ErrorCodeEnum {
      * 邮箱注册时 邮箱账号已经存在
      */
     ACCOUNT_UN_ALLOWED(AppErrorCode.USER.getCode() + "100014"),
+
+    /**
+     * 注册请求正在处理中，请勿重复提交
+     */
+    DUPLICATE_REQUEST(AppErrorCode.USER.getCode() + "100015"),
+
+    /**
+     * OA用户不存在（只能从user_oa表创建用户）
+     */
+    OA_USER_NOT_FOUND(AppErrorCode.USER.getCode() + "100016"),
+
+    /**
+     * OA用户非在职状态，不允许同步创建
+     */
+    OA_USER_INACTIVE(AppErrorCode.USER.getCode() + "100017"),
+
+    /**
+     * OA用户手机号和邮箱均为空，无法创建账号
+     */
+    OA_USER_CONTACT_EMPTY(AppErrorCode.USER.getCode() + "100018"),
     ;
 
 

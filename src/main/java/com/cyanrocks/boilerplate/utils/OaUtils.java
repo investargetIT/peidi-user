@@ -9,10 +9,14 @@ import cn.hutool.http.HttpRequest;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cyanrocks.boilerplate.dao.entity.UserOa;
 import com.cyanrocks.boilerplate.dao.mapper.UserOaMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -23,6 +27,8 @@ import java.util.*;
  */
 @Component
 public class OaUtils {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OaUtils.class);
 
     @Autowired
     private UserOaMapper userOaMapper;
@@ -69,7 +75,8 @@ public class OaUtils {
                 .execute().body();
 
         // 打印ECOLOGY响应信息
-        System.out.println("testRegist()："+data);
+//        System.out.println("testRegist()："+data);
+        LOG.info("OA regist() response: {}", data);
         Map<String,Object> datas = JSONUtil.parseObj(data);
 
         //ECOLOGY返回的系统公钥
@@ -110,7 +117,8 @@ public class OaUtils {
                 .header("time","3600")
                 .execute().body();
 
-        System.out.println("testGetoken()："+data);
+//        System.out.println("testGetoken()："+data);
+        LOG.info("OA getoken() response: {}", data);
         Map<String,Object> datas = JSONUtil.parseObj(data);
 
         //ECOLOGY返回的token
@@ -166,6 +174,198 @@ public class OaUtils {
                     .execute().body();
         }
         return data;
+    }
+
+    /**
+     * 全量同步泛微 OA 人员数据到本地 user_oa 表（按 oa_id upsert）
+     * 使用接口返回的 totalSize / 空 dataList 结束翻页，带超时和 token 失效重试
+     *
+     * @return 同步统计结果（fetched / inserted / updated / unchanged / skipped）
+     */
+    public Map<String, Integer> syncAllOaUsers(String address) {
+        Map<String, Integer> stats = new LinkedHashMap<>();
+        int fetched = 0;
+        int inserted = 0;
+        int updated = 0;
+        int unchanged = 0;
+        int skipped = 0;
+
+        String token = (String) getoken(address).get("token");
+        RSA rsa = new RSA(null, SPK);
+        String encryptUserid = rsa.encryptBase64("1", CharsetUtil.CHARSET_UTF_8, KeyType.PublicKey);
+
+        int pageSize = 100;
+        int curpage = 1;
+        int totalSize = Integer.MAX_VALUE;
+
+        // 预加载本地已有 user_oa 记录（按 oa_id 建索引，避免 N+1 查询）
+        List<UserOa> existingList = userOaMapper.selectList(null);
+        Map<String, UserOa> existingMap = new HashMap<>(existingList.size() * 2);
+        for (UserOa existing : existingList) {
+            if (StrUtil.isNotBlank(existing.getOaId())) {
+                existingMap.put(existing.getOaId(), existing);
+            }
+        }
+
+        while (fetched < totalSize && curpage <= 200) {
+            JSONObject body = new JSONObject();
+            JSONObject params = new JSONObject();
+            params.set("pagesize", pageSize);
+            params.set("curpage", curpage);
+            body.set("params", params);
+
+            String resp = HttpRequest.post(address + "/api/hrm/resful/getHrmUserInfoWithPage")
+                    .header("appid", APPID)
+                    .header("token", token)
+                    .header("userid", encryptUserid)
+                    .header("Content-Type", "application/json")
+                    .timeout(30000)
+                    .body(JSONUtil.toJsonStr(body))
+                    .execute().body();
+
+            if (resp != null && resp.contains("token不存在或者超时")) {
+                token = (String) getoken(address).get("token");
+                resp = HttpRequest.post(address + "/api/hrm/resful/getHrmUserInfoWithPage")
+                        .header("appid", APPID)
+                        .header("token", token)
+                        .header("userid", encryptUserid)
+                        .header("Content-Type", "application/json")
+                        .timeout(30000)
+                        .body(JSONUtil.toJsonStr(body))
+                        .execute().body();
+            }
+
+            if (StrUtil.isBlank(resp)) {
+                throw new RuntimeException("OA人员接口返回为空, curpage=" + curpage);
+            }
+
+            JSONObject json = JSONUtil.parseObj(resp);
+            if (!"1".equals(json.getStr("code"))) {
+                throw new RuntimeException("OA人员接口返回失败, curpage=" + curpage + ", resp=" + resp);
+            }
+
+            JSONObject data = json.getJSONObject("data");
+            if (data == null) {
+                break;
+            }
+            Integer reportedTotal = data.getInt("totalSize");
+            if (reportedTotal != null && reportedTotal >= 0) {
+                totalSize = reportedTotal;
+            }
+            JSONArray dataList = data.getJSONArray("dataList");
+            if (CollectionUtil.isEmpty(dataList)) {
+                break;
+            }
+
+            for (int i = 0; i < dataList.size(); i++) {
+                JSONObject object = dataList.getJSONObject(i);
+                fetched++;
+                String oaId = object.getStr("id");
+                if (StrUtil.isBlank(oaId)) {
+                    skipped++;
+                    continue;
+                }
+                UserOa incoming = mapToUserOa(object);
+                UserOa existing = existingMap.get(oaId);
+                if (existing == null) {
+                    try {
+                        userOaMapper.insert(incoming);
+                        existingMap.put(oaId, incoming);
+                        inserted++;
+                    } catch (DuplicateKeyException e) {
+                        UserOa dbRow = userOaMapper.selectOne(
+                                Wrappers.<UserOa>lambdaQuery().eq(UserOa::getOaId, oaId));
+                        if (dbRow != null) {
+                            incoming.setId(dbRow.getId());
+                            userOaMapper.updateById(incoming);
+                            existingMap.put(oaId, incoming);
+                            updated++;
+                        } else {
+                            skipped++;
+                        }
+                    }
+                } else {
+                    incoming.setId(existing.getId());
+                    if (incoming.equals(existing)) {
+                        unchanged++;
+                    } else {
+                        userOaMapper.updateById(incoming);
+                        existingMap.put(oaId, incoming);
+                        updated++;
+                    }
+                }
+            }
+            curpage++;
+        }
+
+        stats.put("fetched", fetched);
+        stats.put("inserted", inserted);
+        stats.put("updated", updated);
+        stats.put("unchanged", unchanged);
+        stats.put("skipped", skipped);
+        LOG.info("OA人员同步user_oa完成: fetched={}, inserted={}, updated={}, unchanged={}, skipped={}",
+                fetched, inserted, updated, unchanged, skipped);
+        return stats;
+    }
+
+    private UserOa mapToUserOa(JSONObject object) {
+        UserOa userOa = new UserOa();
+        userOa.setCompanystartdate(object.getStr("companystartdate"));
+        userOa.setTempresidentnumber(object.getStr("tempresidentnumber"));
+        userOa.setCreatedate(object.getStr("createdate"));
+        userOa.setLanguage(object.getStr("language"));
+        userOa.setWorkstartdate(object.getStr("workstartdate"));
+        userOa.setSubcompanyid1(object.getStr("subcompanyid1"));
+        userOa.setSubcompanyname(object.getStr("subcompanyname"));
+        userOa.setJoblevel(object.getStr("joblevel"));
+        userOa.setStartdate(object.getStr("startdate"));
+        userOa.setPassword(object.getStr("password"));
+        userOa.setSubcompanycode(object.getStr("subcompanycode"));
+        userOa.setJobactivitydesc(object.getStr("jobactivitydesc"));
+        userOa.setBememberdate(object.getStr("bememberdate"));
+        userOa.setModified(object.getStr("modified"));
+        userOa.setOaId(object.getStr("id"));
+        userOa.setMobilecall(object.getStr("mobilecall"));
+        userOa.setNativeplace(object.getStr("nativeplace"));
+        userOa.setCertificatenum(object.getStr("certificatenum"));
+        userOa.setHeight(object.getStr("height"));
+        userOa.setLoginid(object.getStr("loginid"));
+        userOa.setCreated(object.getStr("created"));
+        userOa.setDegree(object.getStr("degree"));
+        userOa.setBepartydate(object.getStr("bepartydate"));
+        userOa.setWeight(object.getStr("weight"));
+        userOa.setTelephone(object.getStr("telephone"));
+        userOa.setResidentplace(object.getStr("residentplace"));
+        userOa.setLastname(object.getStr("lastname"));
+        userOa.setHealthinfo(object.getStr("healthinfo"));
+        userOa.setEnddate(object.getStr("enddate"));
+        userOa.setMaritalstatus(object.getStr("maritalstatus"));
+        userOa.setDepartmentname(object.getStr("departmentname"));
+        userOa.setFolk(object.getStr("folk"));
+        userOa.setStatus(object.getStr("status"));
+        userOa.setBirthday(object.getStr("birthday"));
+        userOa.setAccounttype(object.getStr("accounttype"));
+        userOa.setJobcall(object.getStr("jobcall"));
+        userOa.setManagerid(object.getStr("managerid"));
+        userOa.setAssistantid(object.getStr("assistantid"));
+        userOa.setDepartmentcode(object.getStr("departmentcode"));
+        userOa.setBelongto(object.getStr("belongto"));
+        userOa.setEmail(object.getStr("email"));
+        userOa.setSeclevel(object.getStr("seclevel"));
+        userOa.setPolicy(object.getStr("policy"));
+        userOa.setJobtitle(object.getStr("jobtitle"));
+        userOa.setWorkcode(object.getStr("workcode"));
+        userOa.setSex(object.getStr("sex"));
+        userOa.setDepartmentid(object.getStr("departmentid"));
+        userOa.setHomeaddress(object.getStr("homeaddress"));
+        userOa.setMobile(object.getStr("mobile"));
+        userOa.setLastmoddate(object.getStr("lastmoddate"));
+        userOa.setEducationlevel(object.getStr("educationlevel"));
+        userOa.setIslabouunion(object.getStr("islabouunion"));
+        userOa.setLocationid(object.getStr("locationid"));
+        userOa.setRegresidentplace(object.getStr("regresidentplace"));
+        userOa.setDsporder(object.getStr("dsporder"));
+        return userOa;
     }
 
     public List<UserOa> getOaUserInfo(Integer page) {
@@ -270,7 +470,8 @@ public class OaUtils {
                     .header("userid","ZTyPa3GTGqfOQnrdt1Ci0kcjTh+J6g+5oFmWEP/E8BKO2ZyYIWqBSBMfEqHzCoHdkri4jmg/7K+N2TMgkQwlX/Itj6lHYfwH+uvGTF5tZg/BZfRgAZXLNPDw+kYDcjINy5GyGLDWGLZn4XAk7hGQvR9ZWDv/2eIKABK5ZP3UpljWYy+T8j19TsNbVBMuVW1Mq0s3HFhKp/NZkAMBxmYHSXuuC/hQIy5Mml2UJGmz3t54spgyUPgAkoxpP9KdWK52HJ3KqLEbmnHHzZ7Fm1UZFIeXWYeledRsSJs50LjzhQxe1F0KJNoDi5aannb/5mGiwSIH1pJDBAtQGmrmgNXkDA==")
                     .body(JSONUtil.toJsonStr(jsonObject))
                     .execute().body();
-            System.out.println("testRestful()："+data);
+//            System.out.println("testRestful()："+data);
+            LOG.info("OA restfulTest() curpage={}, response: {}", curpage, data);
             JSONArray dataList = JSONUtil.parseObj(data).getJSONObject("data").getJSONArray("dataList");
             if (CollectionUtil.isNotEmpty(dataList)){
                 for (int i=0;i<dataList.size();i++){

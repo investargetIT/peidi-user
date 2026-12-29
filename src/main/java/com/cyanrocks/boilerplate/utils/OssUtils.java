@@ -89,7 +89,8 @@ public class OssUtils {
         // 完成上传。
         CompleteMultipartUploadResult completeMultipartUploadResult =
                 ossClient.completeMultipartUpload(completeMultipartUploadRequest);
-        System.out.println(completeMultipartUploadResult.getETag());
+//        System.out.println(completeMultipartUploadResult.getETag());
+        logger.info("Multipart upload complete, ETag={}", completeMultipartUploadResult.getETag());
         // 关闭OSSClient。
         ossClient.shutdown();
     }
@@ -132,7 +133,8 @@ public class OssUtils {
         if (contentLength % partSize != 0) {
             partCount++;
         }
-        System.out.println("total part count:" + partCount);
+//        System.out.println("total part count:" + partCount);
+        logger.info("total part count: {}", partCount);
 
         // 初始化拷贝任务。可以通过InitiateMultipartUploadRequest指定目标文件元信息。
         InitiateMultipartUploadRequest initiateMultipartUploadRequest =

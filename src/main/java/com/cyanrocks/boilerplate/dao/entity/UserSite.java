@@ -33,6 +33,10 @@ public class UserSite {
     @Comment("所在地区，如 浙江·杭州")
     private String siteRegion;
 
+    @Column(name = "oa_subcompany_id", length = 64)
+    @Comment("泛微OA分部ID（对应user_oa.subcompanyid1）")
+    private String oaSubcompanyId;
+
     @Column(name = "active")
     @Comment("是否启用")
     private Boolean active;
